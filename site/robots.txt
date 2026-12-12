@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://memorydock.shenlan61.com/sitemap.xml

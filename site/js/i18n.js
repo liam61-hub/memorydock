@@ -42,7 +42,7 @@
     'footer.product': '产品',
     'footer.how': '工作原理',
     'footer.status': '状态',
-    'footer.statusLines': 'GitHub 开源<br>从源码安装',
+    'footer.statusLines': 'GitHub 开源<br>从源码安装<br>由 <a href="https://shenlan61.com">Shenlan AI</a> 出品<br><a href="mailto:contact@shenlan61.com">contact@shenlan61.com</a>',
     'footer.trust': '没有网络字体、追踪器或第三方脚本。',
     'footer.copyright': '© <span data-year>2026</span> MemoryDock。Apache-2.0 许可。',
 
