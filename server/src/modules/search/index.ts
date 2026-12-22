@@ -1,27 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import { getTable, getChunksTable } from '../../db/lancedb.js';
-import { fromRow, withoutVector } from '../../db/schema.js';
+import type { MemoryRepository } from '../../core/memory-repository.js';
+import { requestTenant } from '../../core/tenant-context.js';
+import { withoutVector } from '../../db/schema.js';
+import { LanceMemoryRepository } from '../../local/lance-memory-repository.js';
 import { embed, checkEmbeddingHealth } from '../embedding/index.js';
-import type { SearchRequest, SearchResponse, SearchResultItem, SearchSortBy, ChunkMatch } from '../../types.js';
+import type { SearchRequest, SearchResponse, SearchResultItem, SearchSortBy, ChunkMatch, MemoryEntry } from '../../types.js';
 
 /** Valid content_type enum values */
 const VALID_CONTENT_TYPES = new Set(['project', 'note', 'article', 'doc', 'personal_info']);
 /** Valid status enum values */
 const VALID_STATUSES = new Set(['active', 'archived']);
-
-type LanceDistanceRow = Record<string, unknown> & { _distance?: number };
-
-/** Escape single quotes in SQL strings. */
-function escapeSQL(val: string): string {
-  return val.replace(/'/g, "''");
-}
-
-/**
- * Get the tenant_id from the request.
- */
-function tenantId(request: { tenantId?: string }): string {
-  return request.tenantId ?? 'default';
-}
 
 /**
  * Register the search route.
@@ -48,7 +36,7 @@ export async function registerSearchRoutes(app: FastifyInstance) {
   }, async (request, reply) => {
     const { query, content_type, tags, status, top_k = 5, created_after, created_before, sort_by } = request.body;
 
-    const tid = tenantId(request);
+    const repository = new LanceMemoryRepository(requestTenant(request));
     let degraded = false;
     let items: SearchResultItem[];
     const chunkMatches = new Map<string, ChunkMatch[]>(); // entryId → matched chunks
@@ -61,56 +49,46 @@ export async function registerSearchRoutes(app: FastifyInstance) {
         // 1. Embed the query
         const queryVector = await embed(query);
 
-        // 2. LanceDB vector search + chunk search (in parallel)
-        const table = await getTable();
-        const chunksTbl = await getChunksTable().catch(() => null);
         const k = Math.min(top_k * 3, 50);
-
         const [vectorResults, chunkResults] = await Promise.all([
-          table.query().nearestTo(queryVector).limit(k).toArray(),
-          chunksTbl
-            ? chunksTbl.query().nearestTo(queryVector).limit(top_k * 2).toArray().catch(() => [])
-            : Promise.resolve([] as LanceDistanceRow[]),
+          repository.nearest(queryVector, k),
+          repository.nearestChunks(queryVector, top_k * 2).catch(() => []),
         ]);
 
-        // 3. Score parent documents
-        const scored = vectorResults
-          .map(r => {
-            const entry = fromRow(r);
-            const distance = typeof r._distance === 'number' ? r._distance : undefined;
-            const vectorScore = distance != null ? 1 / (1 + distance) : 0.5;
-            return { entry, vectorScore };
-          })
-          .filter(item => item.entry.tenant_id === tid && item.entry.review_status === 'approved');
+        const scored = new Map(vectorResults.map(({ value: entry, distance }) => [
+          entry.id, { entry, vectorScore: distance == null ? 0.5 : 1 / (1 + distance) },
+        ]));
 
-        // 4. Map chunk hits back to parent documents and boost their scores
-        for (const cr of chunkResults) {
-          const parentId = cr.parent_id as string;
-          if (!parentId) continue;
-          const chunkScore = cr._distance != null ? 1 / (1 + (cr._distance as number)) : 0.5;
+        // Include strong chunk hits even when their pooled parent vectors are outside Top-K.
+        for (const { value: chunk, distance } of chunkResults) {
+          const parentId = chunk.parent_id;
+          const chunkScore = distance == null ? 0.5 : 1 / (1 + distance);
+          const existing = scored.get(parentId);
+          if (existing) {
+            existing.vectorScore = Math.max(existing.vectorScore, chunkScore);
+          } else {
+            const entry = await repository.get(parentId);
+            if (entry?.review_status !== 'approved') continue;
+            scored.set(parentId, { entry, vectorScore: chunkScore });
+          }
 
           if (!chunkMatches.has(parentId)) {
             chunkMatches.set(parentId, []);
           }
           chunkMatches.get(parentId)!.push({
-            chunk_index: cr.chunk_index as number,
-            content_preview: (cr.content as string).slice(0, 200),
+            chunk_index: chunk.chunk_index,
+            content_preview: chunk.content.slice(0, 200),
             score: Math.round(chunkScore * 1000) / 1000,
           });
 
-          // Boost the parent document's score
-          const existing = scored.find(s => s.entry.id === parentId);
-          if (existing) {
-            existing.vectorScore = Math.max(existing.vectorScore, chunkScore);
-          }
         }
 
         // 5. Keyword match weight + date filter + sort
-        items = rankAndFilter(scored, query, content_type, tags, status, created_after, created_before, sort_by, top_k);
+        items = rankAndFilter([...scored.values()], query, content_type, tags, status, created_after, created_before, sort_by, top_k);
 
         // 6. When vector results are weak, automatically append keyword recall
         if (items.length < top_k / 2 || (items.length > 0 && items[0].score < 0.3)) {
-          const kItems = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, tid, top_k);
+          const kItems = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, repository, top_k);
           // Merge and dedupe (vector results win)
           const existingIds = new Set(items.map(i => i.entry.id));
           for (const ki of kItems) {
@@ -123,12 +101,12 @@ export async function registerSearchRoutes(app: FastifyInstance) {
       } catch {
         // Vector search failed: degrade
         degraded = true;
-        items = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, tid, top_k);
+        items = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, repository, top_k);
       }
     } else {
       // Embedding API unavailable: degrade directly
       degraded = true;
-      items = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, tid, top_k);
+      items = await keywordFallback(query, content_type, tags, status, created_after, created_before, sort_by, repository, top_k);
     }
 
     if (sort_by === 'created_at' || sort_by === 'updated_at') {
@@ -193,7 +171,7 @@ function applySorting(
  * Hybrid ranking: vector similarity (0.7) + keyword match (0.3) + status weight + date filter.
  */
 function rankAndFilter(
-  scored: { entry: ReturnType<typeof fromRow>; vectorScore: number }[],
+  scored: { entry: MemoryEntry; vectorScore: number }[],
   query: string,
   content_type?: string,
   tags?: string[],
@@ -253,23 +231,14 @@ async function keywordFallback(
   created_after: string | undefined,
   created_before: string | undefined,
   sort_by: SearchSortBy | undefined,
-  tenantId: string,
+  repository: MemoryRepository,
   topK: number = 5,
 ): Promise<SearchResultItem[]> {
-  const table = await getTable();
-
-  // Push validated filters down into the LanceDB where() clause
-  let whereClause = `tenant_id = '${escapeSQL(tenantId)}'`;
-  whereClause += " AND review_status = 'approved'";
-  if (content_type && VALID_CONTENT_TYPES.has(content_type)) {
-    whereClause += ` AND content_type = '${escapeSQL(content_type)}'`;
-  }
-  if (status && VALID_STATUSES.has(status)) {
-    whereClause += ` AND status = '${escapeSQL(status)}'`;
-  }
-
-  const all = await table.query().where(whereClause).limit(2000).toArray();
-  const entries = all.map(r => fromRow(r));
+  const entries = await repository.list({
+    review_status: 'approved',
+    content_type: content_type && VALID_CONTENT_TYPES.has(content_type) ? content_type : undefined,
+    status: status && VALID_STATUSES.has(status) ? status : undefined,
+  });
 
   const queryLower = query.toLowerCase();
   const queryTerms = queryLower.split(/\s+/);

@@ -153,7 +153,9 @@ export async function migrateStorage(sourcePath: string, options: StorageMigrati
 
     const sourceTableName = sourceNames.includes(TABLE_NAME) ? TABLE_NAME : LEGACY_TABLE_NAME;
     const sourceTable = await database.openTable(sourceTableName);
-    const sourceIds = (await sourceTable.query().select(['id']).toArray()).map(r => String(r.id)).sort();
+    const sourceCount = await sourceTable.countRows();
+    const sourceIds = sourceCount === 0 ? [] : (await sourceTable.query().select(['id']).limit(sourceCount).toArray())
+      .map(r => String(r.id)).sort();
     sourceTable.close();
 
     await migrateLegacyTables(database);
@@ -162,9 +164,10 @@ export async function migrateStorage(sourcePath: string, options: StorageMigrati
 
     const table = await database.openTable(TABLE_NAME);
     await ensureCurrentSchema(table);
-    const rows = await table.query().toArray();
+    const migratedCount = await table.countRows();
+    const rows = migratedCount === 0 ? [] : await table.query().limit(migratedCount).toArray();
     const entries = rows.length;
-    if (entries !== await table.countRows()) {
+    if (entries !== migratedCount || entries !== sourceCount || sourceIds.length !== sourceCount) {
       throw new Error('Migration verification failed: row count changed during read');
     }
     const migratedIds = rows.map(r => String(r.id)).sort();

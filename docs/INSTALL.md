@@ -1,11 +1,11 @@
 # Install MemoryDock from GitHub
 
-[简体中文](INSTALL.zh-CN.md) · [Project overview](../README.md)
+[简体中文](INSTALL.zh-CN.md) · [Project overview](../README.md) · [Cloud self-hosting](cloud-self-hosting.md)
 
 ## Requirements
 
 - Windows, macOS, or Linux with Git, npm, and Node.js 22 or 24 LTS.
-- An embedding provider: local [Ollama](https://ollama.com/) or an OpenAI-compatible API. MemoryDock needs no account or token.
+- An embedding provider such as local [Ollama](https://ollama.com/) or an OpenAI-compatible API. Local Mode needs no MemoryDock account or token.
 
 For Ollama, pull an embedding model before setup:
 

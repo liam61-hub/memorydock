@@ -1,13 +1,7 @@
 import type { FastifyInstance } from 'fastify';
-import { getTable } from '../../db/lancedb.js';
-import { fromRow, withoutVector } from '../../db/schema.js';
-
-/**
- * Get the tenant_id from the request.
- */
-function tenantId(request: { tenantId?: string }): string {
-  return request.tenantId ?? 'default';
-}
+import { requestTenant } from '../../core/tenant-context.js';
+import { withoutVector } from '../../db/schema.js';
+import { LanceMemoryRepository } from '../../local/lance-memory-repository.js';
 
 /**
  * Register the personal-info query route.
@@ -16,17 +10,8 @@ export async function registerPersonalRoutes(app: FastifyInstance) {
 
   app.get('/api/personal-info', async (request, reply) => {
     const query = request.query as { tags?: string };
-    const tid = tenantId(request);
-
-    const table = await getTable();
-    const all = await table.query()
-      .limit(200)
-      .toArray();
-
-    // Filter by content_type + tenant_id
-    let rows = all
-      .map(r => fromRow(r))
-      .filter(r => r.content_type === 'personal_info' && r.tenant_id === tid);
+    const repository = new LanceMemoryRepository(requestTenant(request));
+    let rows = await repository.list({ content_type: 'personal_info', review_status: 'approved' });
 
     // Filter by tags
     if (query.tags) {

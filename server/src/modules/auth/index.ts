@@ -1,14 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 
-// Extend the Fastify request type.
-declare module 'fastify' {
-  interface FastifyRequest {
-    /** Tenant id (workspace) resolved by the auth middleware. */
-    tenantId?: string;
-  }
-}
-
 export interface AuthOptions {
   /** The local API key accepted by this instance. */
   apiKey: string;
@@ -41,14 +33,14 @@ export async function authMiddleware(
   const apiKey = request.headers['x-api-key'] as string | undefined;
   if (!apiKey) {
     return reply.status(401).send({
-      error: { code: 'auth.missing_key', message: 'Missing X-Api-Key header' },
+      status: false, code: 'auth.missing_key', message: 'Missing X-Api-Key header',
     });
   }
 
   if (!keysEqual(apiKey, options.apiKey)) {
     request.log?.warn({ keyPrefix: maskKey(apiKey) }, 'API key rejected');
     return reply.status(401).send({
-      error: { code: 'auth.invalid_key', message: 'Invalid API key' },
+      status: false, code: 'auth.invalid_key', message: 'Invalid API key',
     });
   }
 

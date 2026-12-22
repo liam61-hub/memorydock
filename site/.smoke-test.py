@@ -30,7 +30,18 @@ with sync_playwright() as p:
         page.wait_for_load_state('networkidle')
         check(page.locator('#github a[href="https://github.com/liam61-hub/memorydock"]').count() == 1,
               f'{path}: GitHub source link visible')
+        check(page.locator('head script:not([src])').count() == 0,
+              f'{path}: no inline scripts in head (CSP safe)')
         check(len(console_errors) == 0, f'{path}: no console errors {console_errors[:2]}')
+    for path in ['/', '/quickstart.html', '/faq.html', '/404.html']:
+        page.goto(BASE + path)
+        page.wait_for_load_state('networkidle')
+        check(page.locator('a[href^="mailto:"]').count() == 0, f'{path}: no mailto anchors')
+        check('contact@shenlan61.com' not in page.content(), f'{path}: raw HTML hides email address')
+        check(page.locator('footer a[href="https://shenlan61.com/#contact"]').count() == 1,
+              f'{path}: EN footer links to portal #contact')
+    ico_resp = page.request.get(BASE + '/favicon.ico')
+    check(ico_resp.status == 200 and len(ico_resp.body()) > 0, 'favicon.ico served')
 
     # 2. Zero third-party requests on the static pages.
     reqs = []
@@ -89,22 +100,23 @@ with sync_playwright() as p:
     focused = page.evaluate('document.activeElement ? document.activeElement.className : "none"')
     check('skip-link' in str(focused), f'keyboard: first Tab focuses skip link ({focused})')
 
-    # 8. i18n: default EN, dropdown switch with URL change, persistence
+    # 8. i18n: default EN, pill switch with URL change, persistence
     page.set_viewport_size({'width': 1280, 'height': 900})
     page.goto(BASE + '/')
     page.wait_for_load_state('networkidle')
     check('Your memory' in page.locator('h1').inner_text(), 'i18n: default English')
-    check(page.locator('.lang-select').input_value() == 'en', 'i18n: select shows en')
-    page.locator('.lang-select').select_option('zh')
+    check(page.locator('.language-option[data-lang="en"]').get_attribute('aria-current') == 'true', 'i18n: EN pill active by default')
+    page.locator('.language-option[data-lang="zh"]').click()
     page.wait_for_load_state('networkidle')
     check('lang=zh' in page.url, f'i18n: URL carries lang=zh ({page.url})')
     check('记忆' in page.locator('h1').inner_text(), 'i18n: switched to Chinese')
+    check(page.locator('.language-option[data-lang="zh"]').get_attribute('aria-current') == 'true', 'i18n: ZH pill active')
     check(page.evaluate('document.documentElement.lang') == 'zh-CN', 'i18n: html lang updated')
     check('记忆' in page.title(), 'i18n: title translated')
     page.reload()
     page.wait_for_load_state('networkidle')
     check('记忆' in page.locator('h1').inner_text(), 'i18n: persists across reload')
-    page.locator('.lang-select').select_option('en')
+    page.locator('.language-option[data-lang="en"]').click()
     page.wait_for_load_state('networkidle')
     check('lang=en' in page.url, 'i18n: URL carries lang=en after switching back')
     check('Your memory' in page.locator('h1').inner_text(), 'i18n: back to English')
@@ -122,8 +134,26 @@ with sync_playwright() as p:
     for path in ['/?lang=zh', '/quickstart.html?lang=zh', '/faq.html?lang=zh', '/404.html?lang=zh']:
         page.goto(BASE + path)
         page.wait_for_load_state('networkidle')
+        check(page.locator('a[href^="mailto:"]').count() == 0, f'{path}: no mailto anchors')
+        check('contact@shenlan61.com' not in page.content(), f'{path}: ZH HTML hides email address')
+        check(page.locator('footer a[href="https://shenlan61.com/?lang=zh#contact"]').count() == 1,
+              f'{path}: ZH footer links to portal ?lang=zh#contact')
     check(len(i18n_warnings) == 0, f'i18n: no missing translations {i18n_warnings[:3]}')
     page.evaluate('localStorage.removeItem("memorydock-lang")')
+
+    # 8b. Theme: default light white, toggles to dark & persists, toggles back
+    page.goto(BASE + '/')
+    page.wait_for_load_state('networkidle')
+    check(page.evaluate('document.documentElement.dataset.theme || ""') != 'dark', 'theme: default is light')
+    check(page.evaluate('getComputedStyle(document.body).backgroundColor') == 'rgb(255, 255, 255)', 'theme: default body bg is white')
+    page.locator('.theme-toggle').click()
+    check(page.evaluate('document.documentElement.dataset.theme') == 'dark', 'theme: toggles to dark')
+    page.reload()
+    page.wait_for_load_state('networkidle')
+    check(page.evaluate('document.documentElement.dataset.theme') == 'dark', 'theme: dark persists across reload')
+    page.locator('.theme-toggle').click()
+    check(page.evaluate('document.documentElement.dataset.theme || ""') == '', 'theme: toggles back to light')
+    page.evaluate('localStorage.removeItem("memorydock-theme")')
 
     # 9. FAQ details keyboard-toggleable
     page.goto(BASE + '/faq.html')

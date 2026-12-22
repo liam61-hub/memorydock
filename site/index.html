@@ -4,14 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title data-i18n="meta.index.title">MemoryDock — Your memory belongs to you, not any single tool</title>
-  <meta name="description" data-i18n-attr="content:meta.index.desc" content="MemoryDock gives every AI agent on your machine one shared, private memory. Local-first, MCP-native, bring your own key. Free.">
+  <meta name="description" data-i18n-attr="content:meta.index.desc" content="MemoryDock gives your AI agents one shared, private memory — run locally on one machine or self-host Cloud Personal Mode across devices. MCP-native, bring your own key. Free.">
   <meta property="og:title" content="MemoryDock — Your memory belongs to you, not any single tool">
-  <meta property="og:description" content="One local notebook for every AI agent on your machine. Local-first, MCP-native, bring your own key.">
+  <meta property="og:description" content="One shared notebook for every AI agent — run locally on loopback or self-host Cloud Personal Mode across devices. MCP-native, bring your own key.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://memorydock.shenlan61.com/">
   <link rel="canonical" href="https://memorydock.shenlan61.com/">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <link rel="stylesheet" href="css/main.css">
+  <link rel="shortcut icon" href="favicon.ico">
+  <script src="js/theme-init.js?v=20261216"></script>
+  <link rel="stylesheet" href="css/main.css?v=20261222">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="common.skip">Skip to content</a>
@@ -34,11 +36,17 @@
         <a href="quickstart.html" data-i18n="nav.quickstart">Quickstart</a>
         <a href="faq.html" data-i18n="nav.faq">FAQ</a>
       </nav>
-      <!-- Language dropdown — options must stay in sync with LANGUAGES in js/i18n.js -->
-      <select class="lang-select" aria-label="Language / 语言">
-        <option value="en">English</option>
-        <option value="zh">中文</option>
-      </select>
+      <!-- Language switcher & theme toggle — keep in sync with LANGUAGES in js/i18n.js -->
+      <div class="header-actions">
+        <nav class="language-switcher" aria-label="Language selection" data-i18n-attr="aria-label:common.langLabel">
+          <button type="button" class="language-option language-option-current" data-lang="en" aria-current="true">EN</button>
+          <button type="button" class="language-option" data-lang="zh">中文</button>
+        </nav>
+        <button type="button" class="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
+          <svg class="theme-toggle__icon theme-toggle__icon--moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="theme-toggle__icon theme-toggle__icon--sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -53,7 +61,7 @@
             <span class="badge"><span data-i18n="hero.badge3">Free</span></span>
           </div>
           <h1 data-i18n-html="hero.h1">Your memory belongs to <em>you</em>, not any single tool.</h1>
-          <p class="lede" data-i18n="hero.lede">MemoryDock gives every AI agent on your machine one shared memory. Claude Code, Codex, and Cursor read and write the same notes on your disk. No MemoryDock account or cloud service. Choose a local or hosted embedding provider.</p>
+          <p class="lede" data-i18n="hero.lede">MemoryDock gives your AI agents one shared memory. Claude Code, Codex, and Cursor read and write the same Markdown notes. Run Local Mode on one computer with no account, or self-host Cloud Personal Mode over HTTPS to share across your devices.</p>
           <div class="hero__ctas">
             <a class="btn btn--primary" href="https://github.com/liam61-hub/memorydock" data-i18n="hero.cta1">View on GitHub</a>
             <a class="btn btn--ghost" href="quickstart.html" data-i18n="hero.cta2">See how it works</a>
@@ -106,7 +114,7 @@
           </div>
         </div>
 
-        <p class="answer-line" data-i18n-html="why.answer"><strong>One notebook, on your machine, spoken over MCP.</strong> That's MemoryDock.</p>
+        <p class="answer-line" data-i18n-html="why.answer"><strong>One notebook, on your machine or your own server, spoken over MCP.</strong> That's MemoryDock.</p>
       </div>
     </section>
 
@@ -115,16 +123,23 @@
       <div class="container">
         <div class="section-head">
           <span class="section-head__num">02</span>
-          <h2 data-i18n="modes.head">One edition. Yours to keep.</h2>
+          <h2 data-i18n="modes.head">Two modes. Both yours to keep.</h2>
         </div>
 
         <div class="modes">
           <div class="mode mode--now">
             <div class="mode__top">
-              <h3 data-i18n="modes.1h">Single-machine, open source</h3>
-              <span class="badge badge--now"><span class="badge__dot" aria-hidden="true"></span><span data-i18n="modes.1badge">Now</span></span>
+              <h3 data-i18n="modes.1h">Local Mode</h3>
+              <span class="badge badge--now"><span class="badge__dot" aria-hidden="true"></span><span data-i18n="modes.1badge">Single machine</span></span>
             </div>
-            <p data-i18n="modes.1">One machine, all your agents, files you own. The only edition — no cloud version, no license tiers.</p>
+            <p data-i18n="modes.1">One computer, all your agents, zero account. Loopback-only API, notes under ~/.memorydock, and fully offline search with Ollama.</p>
+          </div>
+          <div class="mode mode--now">
+            <div class="mode__top">
+              <h3 data-i18n="modes.2h">Cloud Personal Mode</h3>
+              <span class="badge badge--now"><span class="badge__dot" aria-hidden="true"></span><span data-i18n="modes.2badge">Self-hosted</span></span>
+            </div>
+            <p data-i18n="modes.2">Deploy via Docker Compose behind HTTPS on your own server. Sign in to the console to mint revocable per-device tokens, connect via memorydock mcp --profile cloud, and import or export Markdown anytime.</p>
           </div>
         </div>
       </div>
@@ -141,8 +156,8 @@
         <div class="card-grid">
           <div class="card">
             <span class="card__mark" aria-hidden="true">▣</span>
-            <h3 data-i18n="features.1h">Local-first by default</h3>
-            <p data-i18n="features.1">Markdown notes stay on your disk. A local LanceDB index makes them searchable.</p>
+            <h3 data-i18n="features.1h">Local-first, self-host ready</h3>
+            <p data-i18n="features.1">Markdown notes are the source of truth on your machine or your own server. A rebuildable LanceDB index makes them searchable.</p>
           </div>
           <div class="card">
             <span class="card__mark" aria-hidden="true">⚿</span>
@@ -161,8 +176,8 @@
           </div>
           <div class="card">
             <span class="card__mark" aria-hidden="true">∅</span>
-            <h3 data-i18n="features.5h">No account, no lock-in</h3>
-            <p data-i18n="features.5">No signup, no subscription, no export traps. Plain local files you already own.</p>
+            <h3 data-i18n="features.5h">No vendor lock-in</h3>
+            <p data-i18n="features.5">Zero account in Local Mode, or a self-hosted owner account in Cloud Personal Mode. Move freely with one-command Markdown import and export.</p>
           </div>
           <div class="card">
             <span class="card__mark" aria-hidden="true">$0</span>
@@ -214,11 +229,11 @@
           <pre><code>git clone https://github.com/liam61-hub/memorydock.git
 cd memorydock/server
 npm ci && npm pack
-npm install -g ./memorydock-2.1.5.tgz
+npm install -g ./memorydock-2.2.0.tgz
 memorydock init</code></pre>
         </div>
 
-        <p class="lede" style="margin-top: 1.6rem;" data-i18n-html="install.after">The full walkthrough — every client, every provider — is on the <a href="quickstart.html">quickstart page</a>.</p>
+        <p class="lede" style="margin-top: 1.6rem;" data-i18n-html="install.after">The full walkthrough — local setup, self-hosted Cloud Personal Mode, every client, and every provider — is on the <a href="quickstart.html">quickstart page</a>.</p>
       </div>
     </section>
 
@@ -252,7 +267,7 @@ memorydock init</code></pre>
             </svg>
             <span>MemoryDock</span>
           </a>
-          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first memory for AI agents. Your notebook, your machine, your keys.</p>
+          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first and self-hosted personal memory for AI agents. Your notebook, your infrastructure, your keys.</p>
         </div>
         <div>
           <h2 data-i18n="footer.product">Product</h2>
@@ -264,7 +279,7 @@ memorydock init</code></pre>
         </div>
         <div>
           <h2 data-i18n="footer.status">Status</h2>
-          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="mailto:contact@shenlan61.com">contact@shenlan61.com</a></p>
+          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="https://shenlan61.com/#contact">Contact us</a></p>
         </div>
       </div>
       <div class="site-footer__bottom">
@@ -274,7 +289,7 @@ memorydock init</code></pre>
     </div>
   </footer>
 
-  <script defer src="js/i18n.js"></script>
-  <script defer src="js/main.js"></script>
+  <script defer src="js/i18n.js?v=20261222"></script>
+  <script defer src="js/main.js?v=20261216"></script>
 </body>
 </html>

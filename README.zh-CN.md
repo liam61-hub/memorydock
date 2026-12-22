@@ -1,12 +1,12 @@
 # MemoryDock
 
-[English](README.md) · [安装指南](docs/INSTALL.zh-CN.md) · [开源许可证](LICENSE)
+[English](README.md) · [本地安装](docs/INSTALL.zh-CN.md) · [云端自托管](docs/cloud-self-hosting.zh-CN.md) · [开源许可证](LICENSE)
 
 MemoryDock 是面向 AI Agent 的本地记忆工具。Codex、Claude Code、Cursor 等 MCP 客户端可以共享同一本存放在你电脑上的笔记。Agent 提议保存的记忆需要先由你在管理界面审核。Markdown 文件是原始数据，LanceDB 本地索引用于检索。
 
 MemoryDock 原样保存提交的正文。纯文本也是合法的 Markdown，但只有 Agent 或编辑器写入标题、列表等语法时，页面才会显示相应结构。管理界面同时支持结构化 Markdown 和旧的纯文本笔记。内容列表采用摘要卡片，界面默认英文，可切换为中文并记住选择。
 
-MemoryDock 只服务于单台电脑，HTTP 服务仅监听回环地址，无需任何账号。向量计算可使用本地 Ollama，也可使用你自行配置的 OpenAI 兼容服务；使用云端向量服务时，待向量化的文本会发送给该服务。
+本地模式仅监听回环地址，无需账号。云端个人模式支持多台设备连接你的自托管 HTTPS 服务。向量计算可使用本地 Ollama 或你配置的 OpenAI 兼容服务。使用云端向量服务时，待向量化的文本会发送给该服务。
 
 ## 从 GitHub 安装
 
@@ -17,7 +17,7 @@ git clone https://github.com/liam61-hub/memorydock.git
 cd memorydock/server
 npm ci
 npm pack
-npm install -g ./memorydock-2.1.3.tgz
+npm install -g ./memorydock-2.2.0.tgz
 memorydock init
 memorydock doctor
 ```
@@ -25,6 +25,10 @@ memorydock doctor
 `npm pack` 会输出实际生成的文件名；版本不同时，请在安装命令中使用该文件名。`memorydock init` 会先验证向量服务，再保存配置。Windows 用户在普通 PowerShell 中执行一次 `memorydock service install`；此后 MCP 客户端连接时会在后台启动服务。也可手动运行 `memorydock serve`，然后打开 <http://127.0.0.1:40889/>。
 
 Windows、macOS、Linux 安装及各 Agent 的连接方法见[中文安装指南](docs/INSTALL.zh-CN.md)，英文版本见 [Installation](docs/INSTALL.md)。
+
+## 自托管云端个人模式
+
+按 [Compose 部署指南](docs/cloud-self-hosting.zh-CN.md) 启动 MemoryDock 和 HTTPS 代理。登录管理台并为设备创建令牌，使用 `memorydock profile add cloud --url <https-origin>` 绑定设备，再运行 `memorydock mcp --profile cloud`。两种模式之间可导入和导出 Markdown 笔记。
 
 ## 向量模型配置
 
@@ -43,13 +47,13 @@ Windows、macOS、Linux 安装及各 Agent 的连接方法见[中文安装指南
 - 原始笔记保存在 `~/.memorydock/notes/`，可重建的检索索引保存在 `~/.memorydock/index/`。
 - 可用 `memorydock export <目录>` 导出 Markdown。
 
-MemoryDock 不录制完整对话。它没有账号服务、遥测或远程同步，面向单用户单机使用；请勿将无认证的 HTTP 服务暴露到网络。
+MemoryDock 不录制完整对话或发送遥测。本地模式使用无认证的回环 API。云端个人模式的账号、设备令牌记录和笔记保存在你的自托管服务上，设备令牌可在管理台撤销。
 
 ## 项目结构
 
 | 目录 | 内容 |
 | --- | --- |
-| `server/` | 本地命令行、回环 API、MCP 适配器、管理界面及测试 |
+| `server/` | 命令行、本地及云端 API、MCP 适配器、管理台和测试 |
 | `site/` | 中英文静态产品网站 |
 | `docs/` | 安装指南 |
 

@@ -5,6 +5,9 @@ import * as path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { StringDecoder } from 'node:string_decoder';
+import { stripVTControlCharacters } from 'node:util';
+import { resolveProfile } from './client/profile.js';
 import type { EmbeddingProvider } from './local-config.js';
 
 function isMainModule(): boolean {
@@ -17,38 +20,62 @@ function isMainModule(): boolean {
   }
 }
 export interface ParsedArgs {
-  command: 'serve' | 'mcp' | 'service' | 'init' | 'doctor' | 'export' | 'rebuild-notes' | 'migrate-storage' | 'reembed' | 'version' | 'help';
+  command: 'serve' | 'mcp' | 'service' | 'init' | 'doctor' | 'export' | 'profile' | 'cloud' | 'rebuild-notes' | 'migrate-storage' | 'reembed' | 'version' | 'help';
   flags: string[];
   /** `--name value` pairs (e.g. { from: '<path>' }). */
   options: Record<string, string>;
   subcommand?: string;
+  positionals?: string[];
 }
 export function parseCliArgs(argv: string[]): ParsedArgs {
-  const [cmd, ...rest] = argv; const flags = rest.filter(a => a.startsWith('-'));
-  const options: Record<string, string> = {};
+  const [cmd, ...rest] = argv;
+  const hasSubcommand = cmd === 'service' || cmd === 'profile' || cmd === 'cloud';
+  const subcommand = hasSubcommand ? rest.shift() : undefined;
+  const flags: string[] = [];
+  const options: Record<string, string> = Object.create(null);
+  const positionals: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
+    if (arg === '--') {
+      positionals.push(...rest.slice(i + 1));
+      break;
+    }
+    if (!arg.startsWith('-')) {
+      positionals.push(arg);
+      continue;
+    }
+    flags.push(arg);
     if (!arg.startsWith('--')) continue;
+    if (['--yes', '--backup', '--dry-run', '--help'].includes(arg)) continue;
     const value = rest[i + 1];
     if (value === undefined || value.startsWith('-')) continue;
     options[arg.slice(2)] = value;
     i += 1;
   }
   if (cmd === '--version' || cmd === '-v') return { command: 'version', flags, options };
-  if (cmd === 'service') return { command: 'service', flags, options, subcommand: rest[0] };
-  if (['serve', 'mcp', 'init', 'doctor', 'export', 'rebuild-notes', 'migrate-storage', 'reembed'].includes(cmd || '')) return { command: cmd as ParsedArgs['command'], flags, options };
+  if (hasSubcommand || ['serve', 'mcp', 'init', 'doctor', 'export', 'rebuild-notes', 'migrate-storage', 'reembed'].includes(cmd || '')) {
+    return { command: cmd as ParsedArgs['command'], flags, options, ...(hasSubcommand && { subcommand }), ...(positionals.length && { positionals }) };
+  }
   return { command: 'help', flags, options };
 }
 function printHelp(): void { console.log(`MemoryDock — local-first AI agent memory
 
 Usage:
   memorydock init            Configure and test an embedding provider
-  memorydock serve           Start the local API and memory console
-  memorydock mcp             Start the local stdio MCP adapter
+  memorydock serve           Start the API and memory console
+  memorydock mcp [--profile <name>]
+                             Start the stdio MCP adapter for a profile
   memorydock service install Register a Windows user task for on-demand startup
   memorydock service remove  Remove the Windows user task
-  memorydock doctor          Print configuration and storage health
-  memorydock export <path>   Copy Markdown notes to a portable directory
+  memorydock doctor [--profile <name>]
+                             Print local storage or cloud workspace health
+  memorydock export [--profile <name>] <path>
+                             Copy Markdown notes to a portable directory
+  memorydock profile list|add|use|remove
+  memorydock cloud init [--email <email>] [--create-token <name>]
+  memorydock cloud token create|list|revoke
+  memorydock cloud import [--from <dir>] [--profile <name>] [--dry-run]
+                          [--on-conflict skip|overwrite]
   memorydock rebuild-notes --yes
                              Rebuild Markdown notes from the memory index
   memorydock migrate-storage --from <path> --yes
@@ -58,21 +85,24 @@ Usage:
 `); }
 function printVersion(): void { console.log((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version); }
 async function promptSecret(prompt: string): Promise<string> {
-  if (!input.isTTY) throw new Error('API key input requires an interactive terminal');
+  if (!input.isTTY) throw new Error('Secret input requires an interactive terminal or the documented environment variable');
   output.write(prompt);
   input.setRawMode(true);
   input.resume();
   return new Promise((resolve, reject) => {
-    let value = '';
-    const cleanup = () => { input.off('data', onData); input.setRawMode(false); };
-    const onData = (chunk: Buffer) => {
-      const char = chunk.toString('utf8');
-      if (char === '\r' || char === '\n') {
-        cleanup(); output.write('\n'); resolve(value); return;
+    const value: string[] = [];
+    const decoder = new StringDecoder('utf8');
+    const cleanup = () => { input.off('data', onData); input.setRawMode(false); input.pause(); };
+    const onData = (chunk: Buffer | string) => {
+      const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+      for (const char of stripVTControlCharacters(text)) {
+        if (char === '\r' || char === '\n') {
+          cleanup(); output.write('\n'); resolve(value.join('')); return;
+        }
+        if (char === '\u0003') { cleanup(); output.write('\n'); reject(new Error('Configuration cancelled')); return; }
+        if (char === '\b' || char === '\u007f') { if (value.pop()) output.write('\b \b'); continue; }
+        if (char >= ' ') { value.push(char); output.write('*'); }
       }
-      if (char === '\u0003') { cleanup(); output.write('\n'); reject(new Error('Configuration cancelled')); return; }
-      if (char === '\b' || char === '\u007f') { if (value) { value = value.slice(0, -1); output.write('\b \b'); } return; }
-      if (!char.startsWith('\u001b')) { value += char; output.write('*'); }
     };
     input.on('data', onData);
   });
@@ -111,12 +141,19 @@ async function runInit(): Promise<void> {
     const actualDim = result.data?.[0]?.embedding?.length;
     if (!actualDim) throw new Error('Provider test returned no embedding');
     if (actualDim !== dim) throw new Error(`Provider returned dimension ${actualDim}; run init again with that dimension`);
-    const { saveLocalSettings } = await import('./local-config.js');
-    console.log(`Configuration saved to ${saveLocalSettings({ embedding: { provider, baseUrl, apiKey, model, dim } })}`);
+    const { loadLocalSettings, saveLocalSettings } = await import('./local-config.js');
+    console.log(`Configuration saved to ${saveLocalSettings({ ...loadLocalSettings(), embedding: { provider, baseUrl, apiKey, model, dim } })}`);
     console.log('Restart any running "memorydock serve" process to apply this configuration.');
   } finally { if (!readlineClosed) rl.close(); }
 }
-async function runDoctor(): Promise<void> {
+async function runDoctor(profileName?: string): Promise<void> {
+  const profile = resolveProfile(profileName);
+  if (profile.mode === 'cloud') {
+    const { apiRequest } = await import('./client/api.js');
+    const identity = await apiRequest<{ workspace: string; tenantId: string }>(profile, '/api/auth/me');
+    console.log(JSON.stringify({ profile: profile.name, mode: profile.mode, url: profile.url, workspace: identity.workspace, tenantId: identity.tenantId }, null, 2));
+    return;
+  }
   const [{ configuredEmbedding, userDataDir }, { notesRoot }, { config }, { getTable }] = await Promise.all([
     import('./local-config.js'),
     import('./storage/markdown-notes.js'),
@@ -140,12 +177,25 @@ async function runDoctor(): Promise<void> {
     embedding: embedding ? { provider: embedding.provider, baseUrl: embedding.baseUrl, model: embedding.model, dim: embedding.dim, apiKey: embedding.apiKey ? 'configured' : 'not required' } : 'not configured',
   }, null, 2));
 }
-async function runExport(): Promise<void> {
-  const destination = process.argv.slice(3).find(arg => !arg.startsWith('-'));
+async function runExport(parsed: ParsedArgs): Promise<void> {
+  const [destination] = parsed.positionals ?? [];
   if (!destination) throw new Error('Usage: memorydock export <directory>');
+  const profile = resolveProfile(parsed.options.profile);
+  const dir = path.resolve(destination);
+  if (profile.mode === 'cloud') {
+    const { exportCloudNotes } = await import('./client/markdown.js');
+    const count = await exportCloudNotes(profile, dir);
+    console.log(`Exported ${count} Markdown notes to ${dir}`);
+    return;
+  }
   const { notesRoot } = await import('./storage/markdown-notes.js');
-  await fs.cp(notesRoot(), path.resolve(destination), { recursive: true, force: true });
-  console.log(`Exported Markdown notes to ${path.resolve(destination)}`);
+  const root = notesRoot();
+  await fs.cp(root, dir, { recursive: true, force: true, filter: source => {
+    const relative = path.relative(root, source);
+    const [top, child] = relative.split(path.sep);
+    return !relative || top === '.history' || (!child && top.endsWith('.md'));
+  } });
+  console.log(`Exported Markdown notes to ${dir}`);
 }
 async function runRebuildNotes(flags: string[]): Promise<void> {
   if (!flags.includes('--yes')) throw new Error('This creates Markdown mirrors of existing entries; rerun with --yes.');
@@ -154,7 +204,9 @@ async function runRebuildNotes(flags: string[]): Promise<void> {
     import('./storage/markdown-notes.js'),
     import('./db/schema.js'),
   ]);
-  const rows = await (await getTable()).query().limit(10000).toArray();
+  const table = await getTable();
+  const count = await table.countRows();
+  const rows = count === 0 ? [] : await table.query().limit(count).toArray();
   for (const row of rows) await writeMarkdownNote(fromRow(row));
   console.log(`Migrated ${rows.length} entries to ${notesRoot()}`);
 }
@@ -168,9 +220,13 @@ async function runMigrateStorage(parsed: ParsedArgs): Promise<void> {
 }
 async function main(): Promise<void> {
   const parsed = parseCliArgs(process.argv.slice(2));
+  if (parsed.flags.includes('--help')) { printHelp(); return; }
+  for (const option of ['profile', 'url', 'email', 'create-token', 'expires-at', 'from', 'on-conflict']) {
+    if (parsed.flags.includes(`--${option}`) && !Object.hasOwn(parsed.options, option)) throw new Error(`--${option} requires a value`);
+  }
   switch (parsed.command) {
     case 'serve': await (await import('./index.js')).startServer(); return;
-    case 'mcp': await (await import('./mcp.js')).runMcp(); return;
+    case 'mcp': await (await import('./mcp.js')).runMcp(resolveProfile(parsed.options.profile)); return;
     case 'service': {
       const { installServiceTask, removeServiceTask } = await import('./service-task.js');
       if (parsed.subcommand === 'install') { await installServiceTask(); console.log('MemoryDock on-demand service task installed.'); return; }
@@ -178,8 +234,10 @@ async function main(): Promise<void> {
       throw new Error('Usage: memorydock service install|remove');
     }
     case 'init': await runInit(); return;
-    case 'doctor': await runDoctor(); return;
-    case 'export': await runExport(); return;
+    case 'doctor': await runDoctor(parsed.options.profile); return;
+    case 'export': await runExport(parsed); return;
+    case 'profile': await (await import('./client/commands.js')).runProfileCommand(parsed, promptSecret); return;
+    case 'cloud': await (await import('./client/commands.js')).runCloudCommand(parsed, promptSecret); return;
     case 'rebuild-notes': await runRebuildNotes(parsed.flags); return;
     case 'migrate-storage': await runMigrateStorage(parsed); return;
     case 'reembed': await runReembed(parsed.flags); return;

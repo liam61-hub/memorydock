@@ -6,8 +6,9 @@ import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as os from 'node:os';
-import { getTable } from '../../db/lancedb.js';
-import { toRow } from '../../db/schema.js';
+import type { MemoryRepository } from '../../core/memory-repository.js';
+import { requestTenant } from '../../core/tenant-context.js';
+import { LanceMemoryRepository } from '../../local/lance-memory-repository.js';
 import { embed } from '../embedding/index.js';
 import { config } from '../../config.js';
 import type { ImportProjectRequest, TaskStatus } from '../../types.js';
@@ -20,11 +21,6 @@ const VALID_CONTENT_TYPES = new Set(['project', 'note', 'article', 'doc', 'perso
 
 /** Valid status enum values (same as the memory module) */
 const VALID_STATUSES = new Set(['active', 'archived']);
-
-/** Escape single quotes in SQL strings (defensive: applied even after enum validation) */
-function escapeSQL(val: string): string {
-  return val.replace(/'/g, "''");
-}
 
 /** Task TTL: auto-clean completed tasks after 1 hour */
 const TASK_COMPLETED_TTL_MS = 60 * 60 * 1000;
@@ -60,23 +56,6 @@ function isValidGitUrl(url: string): boolean {
   return GIT_URL_RE.test(url);
 }
 
-/** Safely parse JSON, returning an empty object on failure. */
-function safeJsonParse(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== 'string') return (raw as Record<string, unknown>) || {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Get the tenant_id from the request.
- */
-function tenantId(request: { tenantId?: string }): string {
-  return request.tenantId ?? 'default';
-}
-
 export async function registerProjectRoutes(app: FastifyInstance) {
 
   app.post<{ Body: ImportProjectRequest }>('/api/projects/import', {
@@ -100,7 +79,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     }
     const taskId = uuidv4();
     tasks.set(taskId, { task_id: taskId, status: 'processing', progress: 'Starting...' });
-    runImport(taskId, repo_url, local_path, tenantId(request)).catch(err => {
+    runImport(taskId, repo_url, local_path, new LanceMemoryRepository(requestTenant(request))).catch(err => {
       tasks.set(taskId, { task_id: taskId, status: 'failed', error: (err as Error).message });
       scheduleTaskCleanup(taskId, true);
     });
@@ -127,7 +106,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const { local_path } = request.body;
     const taskId = uuidv4();
     tasks.set(taskId, { task_id: taskId, status: 'processing', progress: 'Scanning...' });
-    runImport(taskId, undefined, local_path, tenantId(request)).catch(err => {
+    runImport(taskId, undefined, local_path, new LanceMemoryRepository(requestTenant(request))).catch(err => {
       tasks.set(taskId, { task_id: taskId, status: 'failed', error: (err as Error).message });
       scheduleTaskCleanup(taskId, true);
     });
@@ -139,7 +118,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
       content_type?: string; tech_stack?: string; keyword?: string; status?: string;
       sort_by?: string; sort_order?: string; page?: string; page_size?: string;
     };
-    const tid = tenantId(request);
+    const repository = new LanceMemoryRepository(requestTenant(request));
     const sortBy = query.sort_by || 'created_at';
     const sortOrder = query.sort_order || 'desc';
     // Pagination: only applied when page_size is explicitly passed (max 100);
@@ -150,27 +129,19 @@ export async function registerProjectRoutes(app: FastifyInstance) {
     const pageSize = hasPaging ? Math.min(pageSizeRaw, 100) : 0;
     const page = hasPaging ? Math.max(parseInt(query.page || '1', 10), 1) : 1;
 
-    const table = await getTable();
-
-    // Push validated enum filters down into the LanceDB where() clause (invalid values silently ignored, same as the memory module)
-    let whereClause = `tenant_id = '${escapeSQL(tid)}'`;
-    if (query.content_type && VALID_CONTENT_TYPES.has(query.content_type)) {
-      whereClause += ` AND content_type = '${escapeSQL(query.content_type)}'`;
-    }
-    // Only filter when status is explicitly passed; otherwise return all (keeps legacy MCP list_projects callers working)
-    if (query.status && VALID_STATUSES.has(query.status)) {
-      whereClause += ` AND status = '${escapeSQL(query.status)}'`;
-    }
-
-    const all = await table.query().where(whereClause).limit(2000).toArray();
-    const rows = all.map(r => ({
-      id: r.id as string,
-      tenant_id: r.tenant_id as string,
-      name: r.title as string,
-      description: (r.content as string).slice(0, 200),
-      tech_stack: (r.tags as string[]) || [],
-      created_at: r.created_at as string,
-      metadata: safeJsonParse(r.metadata),
+    const entries = await repository.list({
+      content_type: query.content_type && VALID_CONTENT_TYPES.has(query.content_type) ? query.content_type : undefined,
+      status: query.status && VALID_STATUSES.has(query.status) ? query.status : undefined,
+      review_status: 'approved',
+    });
+    const rows = entries.map(entry => ({
+      id: entry.id,
+      tenant_id: entry.tenant_id,
+      name: entry.title,
+      description: entry.content.slice(0, 200),
+      tech_stack: entry.tags,
+      created_at: entry.created_at,
+      metadata: entry.metadata,
     }));
     let filtered = rows;
     if (query.keyword) {
@@ -199,7 +170,7 @@ export async function registerProjectRoutes(app: FastifyInstance) {
   });
 }
 
-async function runImport(taskId: string, repoUrl: string | undefined, localPath: string | undefined, tid: string) {
+async function runImport(taskId: string, repoUrl: string | undefined, localPath: string | undefined, repository: MemoryRepository) {
   // Clone into a fresh random dir under the OS temp dir (works on Windows too).
   const tmpDir = repoUrl ? importTmpDir() : undefined;
   const workDir = tmpDir ?? localPath!;
@@ -229,7 +200,7 @@ async function runImport(taskId: string, repoUrl: string | undefined, localPath:
       : path.basename(workDir);
 
     const entry = {
-      id: uuidv4(), tenant_id: tid, title: name, content: summary,
+      id: uuidv4(), tenant_id: repository.context.tenantId, title: name, content: summary,
       content_type: 'project' as const,
       tags: extractTechStack(readme, pkgJson, pomXml),
       source: repoUrl || `local:${workDir}`,
@@ -240,8 +211,7 @@ async function runImport(taskId: string, repoUrl: string | undefined, localPath:
       vector, version: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     };
 
-    const table = await getTable();
-    await table.add([toRow(entry)]);
+    await repository.save(entry);
 
     // Do not report completion until the temporary clone has been removed.
     // Callers may poll immediately after seeing the completed state.

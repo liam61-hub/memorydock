@@ -42,7 +42,7 @@ export function fromRow(row: Record<string, unknown>): MemoryEntry {
     review_status: (row.review_status as MemoryEntry['review_status']) || 'approved',
     parent_id: row.parent_id ? row.parent_id as string : null,
     metadata: safeJsonParse(row.metadata),
-    vector: (row.vector as number[]) || [],
+    vector: Array.from((row.vector ?? []) as Iterable<number>),
     // Legacy rows (pre-migration) have no version column: default to 1;
     // Int64 columns come back as BigInt, so convert to number
     version: row.version != null ? Number(row.version) : 1,

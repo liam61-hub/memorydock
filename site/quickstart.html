@@ -4,14 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title data-i18n="meta.qs.title">Quickstart — MemoryDock</title>
-  <meta name="description" data-i18n-attr="content:meta.qs.desc" content="Run MemoryDock locally, point it at your own embedding provider, and share one memory across Claude Code, Codex, Cursor and any MCP client.">
+  <meta name="description" data-i18n-attr="content:meta.qs.desc" content="Run MemoryDock locally or self-host Cloud Personal Mode, point it at your own embedding provider, and share one memory across Claude Code, Codex, Cursor and any MCP client.">
   <meta property="og:title" content="Quickstart — MemoryDock">
-  <meta property="og:description" content="Run MemoryDock locally, point it at your own embedding provider, and share one memory across every agent on your machine.">
+  <meta property="og:description" content="Run MemoryDock locally or self-host Cloud Personal Mode over HTTPS, and share one memory across your AI agents.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://memorydock.shenlan61.com/quickstart.html">
   <link rel="canonical" href="https://memorydock.shenlan61.com/quickstart.html">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <link rel="stylesheet" href="css/main.css">
+  <link rel="shortcut icon" href="favicon.ico">
+  <script src="js/theme-init.js?v=20261216"></script>
+  <link rel="stylesheet" href="css/main.css?v=20261222">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="common.skip">Skip to content</a>
@@ -34,11 +36,17 @@
         <a href="quickstart.html" aria-current="page" data-i18n="nav.quickstart">Quickstart</a>
         <a href="faq.html" data-i18n="nav.faq">FAQ</a>
       </nav>
-      <!-- Language dropdown — options must stay in sync with LANGUAGES in js/i18n.js -->
-      <select class="lang-select" aria-label="Language / 语言">
-        <option value="en">English</option>
-        <option value="zh">中文</option>
-      </select>
+      <!-- Language switcher & theme toggle — keep in sync with LANGUAGES in js/i18n.js -->
+      <div class="header-actions">
+        <nav class="language-switcher" aria-label="Language selection" data-i18n-attr="aria-label:common.langLabel">
+          <button type="button" class="language-option language-option-current" data-lang="en" aria-current="true">EN</button>
+          <button type="button" class="language-option" data-lang="zh">中文</button>
+        </nav>
+        <button type="button" class="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
+          <svg class="theme-toggle__icon theme-toggle__icon--moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="theme-toggle__icon theme-toggle__icon--sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -46,9 +54,9 @@
     <section class="page-hero">
       <div class="container">
         <h1 data-i18n="qs.h1">Quickstart</h1>
-        <p class="lede" data-i18n="qs.lede">Run MemoryDock locally, point it at your own embedding provider, and share it with every agent on your machine.</p>
+        <p class="lede" data-i18n="qs.lede">Run MemoryDock locally or self-host Cloud Personal Mode over HTTPS, point it at your own embedding provider, and share one memory across your agents.</p>
         <div class="callout callout--warn" style="margin-top: 1.6rem; max-width: 46rem;">
-          <p data-i18n-html="qs.calloutTop"><strong>MemoryDock is open source on GitHub.</strong> Install from source with the commands below. See the <a href="https://github.com/liam61-hub/memorydock/blob/main/docs/INSTALL.md">full installation guide</a> for platform-specific MCP setup.</p>
+          <p data-i18n-html="qs.calloutTop"><strong>MemoryDock is open source on GitHub.</strong> Install from source with the commands below. See the <a href="https://github.com/liam61-hub/memorydock/blob/main/docs/INSTALL.md">local installation guide</a> or the <a href="https://github.com/liam61-hub/memorydock/blob/main/docs/cloud-self-hosting.md">cloud self-hosting guide</a>.</p>
         </div>
       </div>
     </section>
@@ -63,7 +71,7 @@
         <div class="card-grid">
           <div class="card">
             <span class="card__mark" aria-hidden="true">⛭</span>
-            <h3 data-i18n="qs.before1h">Node.js 22 or 24 LTS, npm, and Git</h3>
+            <h3 data-i18n="qs.before1h">Node.js 22 (22.13+ for cloud) or 24 LTS, npm, and Git</h3>
             <p data-i18n="qs.before1">Clone the GitHub repository, build a local package, and install it globally.</p>
           </div>
           <div class="card">
@@ -145,7 +153,7 @@
 cd memorydock/server
 npm ci
 npm pack
-npm install -g ./memorydock-2.1.5.tgz</code></pre>
+npm install -g ./memorydock-2.2.0.tgz</code></pre>
           </div>
           <div class="code-block">
             <div class="code-block__bar">
@@ -158,7 +166,7 @@ memorydock serve</code></pre>
         </div>
 
         <div class="callout callout--ok" style="margin-top: 1.4rem; max-width: 46rem;">
-          <p data-i18n-html="qs.keyNote"><strong>No MemoryDock account or token.</strong> The service binds to loopback and stores notes under <code>~/.memorydock</code>. A hosted embedding provider may require its own API key.</p>
+          <p data-i18n-html="qs.keyNote"><strong>Local Mode needs no MemoryDock account or token.</strong> The service binds to loopback and stores notes under <code>~/.memorydock</code>. A hosted embedding provider may require its own API key.</p>
         </div>
       </div>
     </section>
@@ -285,11 +293,47 @@ tool_timeout_sec = 60</code></pre>
       </div>
     </section>
 
-    <!-- ================= ENV VARS ================= -->
+    <!-- ================= CLOUD PERSONAL MODE ================= -->
     <section class="section" style="padding-block: 2.5rem 0;">
       <div class="container">
         <div class="section-head">
           <span class="section-head__num">07</span>
+          <h2 id="cloud" data-i18n="qs.cloudHead">Cloud Personal Mode (optional self-hosted)</h2>
+        </div>
+
+        <p class="lede" data-i18n-html="qs.cloudIntro">Self-host one MemoryDock instance behind HTTPS with Docker Compose, sign in to the console to mint per-device tokens, and move Markdown between modes anytime. See the <a href="https://github.com/liam61-hub/memorydock/blob/main/docs/cloud-self-hosting.md">cloud self-hosting guide</a> for Caddy, Nginx, and backups.</p>
+
+        <div class="card-grid" style="grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); margin-top: 1.4rem;">
+          <div class="code-block">
+            <div class="code-block__bar">
+              <span class="code-block__label">Docker Compose</span>
+              <button class="copy-btn" type="button" data-i18n="common.copy">Copy</button>
+            </div>
+            <pre><code>cp .env.cloud.example .env.cloud
+chmod 600 .env.cloud
+# Fill in CLOUD_DOMAIN, CLOUD_SESSION_SECRET, init owner, and embedding settings
+docker compose --env-file .env.cloud -f docker-compose.cloud.yml up -d --build --wait</code></pre>
+          </div>
+          <div class="code-block">
+            <div class="code-block__bar">
+              <span class="code-block__label">Device profile &amp; transfer</span>
+              <button class="copy-btn" type="button" data-i18n="common.copy">Copy</button>
+            </div>
+            <pre><code>memorydock profile add cloud --url https://memory.example.com
+memorydock doctor --profile cloud
+memorydock mcp --profile cloud
+memorydock cloud import --profile cloud --dry-run
+memorydock export --profile cloud ./exported-notes</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ENV VARS ================= -->
+    <section class="section" style="padding-block: 2.5rem 0;">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-head__num">08</span>
           <h2 data-i18n="qs.envHead">Environment variables</h2>
         </div>
 
@@ -300,10 +344,14 @@ tool_timeout_sec = 60</code></pre>
               <tr><th data-i18n="qs.colVar">Variable</th><th data-i18n="qs.colDefault">Default</th><th data-i18n="qs.colNotes">Notes</th></tr>
             </thead>
             <tbody>
+              <tr><td><code>MEMORYDOCK_MODE</code></td><td><code>local</code></td><td data-i18n-html="qs.eMode"><code>local</code> or <code>cloud</code> (Cloud Personal Mode requires Node.js 22.13+)</td></tr>
               <tr><td><code>HOST</code> / <code>PORT</code></td><td><code>127.0.0.1</code> / <code>40889</code></td><td data-i18n="qs.e1">Keep localhost for single-machine use</td></tr>
               <tr><td><code>MEMORYDOCK_HOME</code></td><td><code>~/.memorydock</code></td><td data-i18n="qs.e2">Per-user data root (config, notes, index, backups)</td></tr>
               <tr><td><code>MEMORYDOCK_INDEX_PATH</code></td><td><code>&lt;home&gt;/index</code></td><td data-i18n="qs.e3">LanceDB index directory</td></tr>
               <tr><td><code>MEMORYDOCK_NOTES_PATH</code></td><td><code>&lt;home&gt;/notes</code></td><td data-i18n="qs.e4">Canonical Markdown notes</td></tr>
+              <tr><td><code>CLOUD_SESSION_SECRET</code></td><td>—</td><td data-i18n="qs.eCloudSecret">Required in cloud mode (at least 32 random bytes)</td></tr>
+              <tr><td><code>TRUST_PROXY</code></td><td><code>false</code></td><td data-i18n="qs.eTrustProxy">Trusted reverse-proxy IP or CIDR list in cloud mode</td></tr>
+              <tr><td><code>CLOUD_AUTH_DB_PATH</code></td><td><code>&lt;home&gt;/cloud-auth.sqlite</code></td><td data-i18n="qs.eCloudDb">SQLite auth database path in cloud mode</td></tr>
               <tr><td><code>EMBEDDING_BASE_URL</code></td><td>—</td><td data-i18n-html="qs.e5"><span class="warn">Required for search</span> — OpenAI-compatible endpoint</td></tr>
               <tr><td><code>EMBEDDING_API_KEY</code></td><td>—</td><td data-i18n-html="qs.e6">Provider key when required; leave empty for local Ollama</td></tr>
               <tr><td><code>EMBEDDING_MODEL</code></td><td><code>text-embedding-3-small</code></td><td data-i18n-html="qs.e7">e.g. <code>bge-m3</code> for Ollama</td></tr>
@@ -324,6 +372,8 @@ tool_timeout_sec = 60</code></pre>
             </thead>
             <tbody>
               <tr><td><code>MEMORYDOCK_API_URL</code></td><td><code>http://127.0.0.1:40889</code></td><td data-i18n="qs.m1">MemoryDock server URL</td></tr>
+              <tr><td><code>MEMORYDOCK_PROFILE</code></td><td><code>local</code></td><td data-i18n-html="qs.mProfile">Saved profile name (alternative to <code>--profile</code>)</td></tr>
+              <tr><td><code>MEMORYDOCK_API_TOKEN</code></td><td>—</td><td data-i18n="qs.mToken">Personal access token override for cloud profiles</td></tr>
             </tbody>
           </table>
         </div>
@@ -334,7 +384,7 @@ tool_timeout_sec = 60</code></pre>
     <section class="section" style="padding-block: 2.5rem 0;">
       <div class="container">
         <div class="section-head">
-          <span class="section-head__num">08</span>
+          <span class="section-head__num">09</span>
           <h2 id="reembed" data-i18n="qs.reembedHead">Changing embedding models</h2>
         </div>
 
@@ -354,7 +404,7 @@ tool_timeout_sec = 60</code></pre>
     <section class="section" style="padding-block: 2.5rem 0;">
       <div class="container">
         <div class="section-head">
-          <span class="section-head__num">09</span>
+          <span class="section-head__num">10</span>
           <h2 data-i18n="qs.dataHead">Where your data lives</h2>
         </div>
 
@@ -401,7 +451,7 @@ tool_timeout_sec = 60</code></pre>
             </svg>
             <span>MemoryDock</span>
           </a>
-          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first memory for AI agents. Your notebook, your machine, your keys.</p>
+          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first and self-hosted personal memory for AI agents. Your notebook, your infrastructure, your keys.</p>
         </div>
         <div>
           <h2 data-i18n="footer.product">Product</h2>
@@ -413,7 +463,7 @@ tool_timeout_sec = 60</code></pre>
         </div>
         <div>
           <h2 data-i18n="footer.status">Status</h2>
-          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="mailto:contact@shenlan61.com">contact@shenlan61.com</a></p>
+          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="https://shenlan61.com/#contact">Contact us</a></p>
         </div>
       </div>
       <div class="site-footer__bottom">
@@ -423,7 +473,7 @@ tool_timeout_sec = 60</code></pre>
     </div>
   </footer>
 
-  <script defer src="js/i18n.js"></script>
-  <script defer src="js/main.js"></script>
+  <script defer src="js/i18n.js?v=20261222"></script>
+  <script defer src="js/main.js?v=20261216"></script>
 </body>
 </html>

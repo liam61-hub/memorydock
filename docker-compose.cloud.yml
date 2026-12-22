@@ -1,0 +1,64 @@
+services:
+  memorydock:
+    build: ./server
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      MEMORYDOCK_MODE: cloud
+      MEMORYDOCK_HOME: /data
+      MEMORYDOCK_NOTES_PATH: /data/notes
+      MEMORYDOCK_INDEX_PATH: /data/index
+      CLOUD_AUTH_DB_PATH: /data/cloud-auth.sqlite
+      CLOUD_ALLOW_SIGNUP: 'false'
+      CLOUD_SESSION_SECRET: ${CLOUD_SESSION_SECRET:?set CLOUD_SESSION_SECRET in .env.cloud}
+      CLOUD_INIT_EMAIL: ${CLOUD_INIT_EMAIL:-}
+      CLOUD_INIT_PASSWORD: ${CLOUD_INIT_PASSWORD:-}
+      CLOUD_CORS_ORIGIN: ${CLOUD_CORS_ORIGIN:-}
+      TRUST_PROXY: ${CLOUD_PROXY_IP:-172.31.253.2}
+      HOST: 0.0.0.0
+      PORT: 40889
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:?set EMBEDDING_BASE_URL in .env.cloud}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:?set EMBEDDING_MODEL in .env.cloud}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:?set EMBEDDING_DIM in .env.cloud}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+    volumes:
+      - memorydock_data:/data
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:40889/health/liveness").then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - cloud
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      memorydock:
+        condition: service_healthy
+    environment:
+      CLOUD_DOMAIN: ${CLOUD_DOMAIN:?set CLOUD_DOMAIN in .env.cloud}
+    ports:
+      - '${CLOUD_BIND_ADDRESS:-0.0.0.0}:${CLOUD_HTTP_PORT:-80}:80'
+      - '${CLOUD_BIND_ADDRESS:-0.0.0.0}:${CLOUD_HTTPS_PORT:-443}:443'
+    volumes:
+      - ./deploy/cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      cloud:
+        ipv4_address: ${CLOUD_PROXY_IP:-172.31.253.2}
+
+volumes:
+  memorydock_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  cloud:
+    ipam:
+      config:
+        - subnet: ${CLOUD_PROXY_SUBNET:-172.31.253.0/24}
+          ip_range: ${CLOUD_DYNAMIC_RANGE:-172.31.253.128/25}

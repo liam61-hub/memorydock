@@ -1,5 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { validateTenantId } from '../core/tenant-context.js';
 import { userDataDir } from '../local-config.js';
 import type { MemoryEntry } from '../types.js';
 
@@ -22,18 +24,34 @@ export function notesRoot(): string {
   return path.resolve(process.env.MEMORYDOCK_NOTES_PATH || path.join(userDataDir(), 'notes'));
 }
 
-export function notePath(id: string): string { return path.join(notesRoot(), `${id}.md`); }
+export function tenantNotesRoot(tenantId: string): string {
+  validateTenantId(tenantId);
+  return tenantId === 'default' ? notesRoot() : path.join(notesRoot(), tenantId);
+}
 
-export async function writeMarkdownNote(entry: MemoryEntry): Promise<void> {
-  const root = notesRoot();
+export function notePath(id: string, tenantId = 'default'): string {
+  if (!/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(id)) throw new Error('Invalid note ID');
+  return path.join(tenantNotesRoot(tenantId), `${id}.md`);
+}
+
+export async function writeMarkdownNote(entry: MemoryEntry, keepHistory = true): Promise<void> {
+  const root = tenantNotesRoot(entry.tenant_id);
+  const file = notePath(entry.id, entry.tenant_id);
   await fs.mkdir(root, { recursive: true });
-  const file = notePath(entry.id);
-  if (entry.version > 1) {
+  if (keepHistory && entry.version > 1) {
     const historyDir = path.join(root, '.history', entry.id);
     await fs.mkdir(historyDir, { recursive: true });
     try { await fs.copyFile(file, path.join(historyDir, `v${entry.version - 1}.md`)); } catch { /* New note. */ }
   }
-  await fs.writeFile(file, `${frontmatter(entry)}${entry.content.trimEnd()}\n`, 'utf8');
+  const staged = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(staged, `${frontmatter(entry)}${entry.content.trimEnd()}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    await fs.rename(staged, file);
+  } finally {
+    await fs.rm(staged, { force: true });
+  }
 }
 
-export async function removeMarkdownNote(id: string): Promise<void> { await fs.rm(notePath(id), { force: true }); }
+export async function removeMarkdownNote(id: string, tenantId = 'default'): Promise<void> {
+  await fs.rm(notePath(id, tenantId), { force: true });
+}

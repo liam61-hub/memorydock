@@ -7,7 +7,9 @@
   <meta name="description" data-i18n-attr="content:meta.p404.desc" content="Page not found.">
   <meta name="robots" content="noindex">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <link rel="stylesheet" href="css/main.css">
+  <link rel="shortcut icon" href="favicon.ico">
+  <script src="js/theme-init.js?v=20261216"></script>
+  <link rel="stylesheet" href="css/main.css?v=20261222">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="common.skip">Skip to content</a>
@@ -30,11 +32,17 @@
         <a href="quickstart.html" data-i18n="nav.quickstart">Quickstart</a>
         <a href="faq.html" data-i18n="nav.faq">FAQ</a>
       </nav>
-      <!-- Language dropdown — options must stay in sync with LANGUAGES in js/i18n.js -->
-      <select class="lang-select" aria-label="Language / 语言">
-        <option value="en">English</option>
-        <option value="zh">中文</option>
-      </select>
+      <!-- Language switcher & theme toggle — keep in sync with LANGUAGES in js/i18n.js -->
+      <div class="header-actions">
+        <nav class="language-switcher" aria-label="Language selection" data-i18n-attr="aria-label:common.langLabel">
+          <button type="button" class="language-option language-option-current" data-lang="en" aria-current="true">EN</button>
+          <button type="button" class="language-option" data-lang="zh">中文</button>
+        </nav>
+        <button type="button" class="theme-toggle" aria-label="Switch to dark theme" aria-pressed="false" title="Toggle theme">
+          <svg class="theme-toggle__icon theme-toggle__icon--moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="theme-toggle__icon theme-toggle__icon--sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -60,7 +68,7 @@
             </svg>
             <span>MemoryDock</span>
           </a>
-          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first memory for AI agents. Your notebook, your machine, your keys.</p>
+          <p style="color: var(--ink-dim); font-size: 0.92rem; max-width: 22rem;" data-i18n="footer.tagline">Local-first and self-hosted personal memory for AI agents. Your notebook, your infrastructure, your keys.</p>
         </div>
         <div>
           <h2 data-i18n="footer.product">Product</h2>
@@ -72,7 +80,7 @@
         </div>
         <div>
           <h2 data-i18n="footer.status">Status</h2>
-          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="mailto:contact@shenlan61.com">contact@shenlan61.com</a></p>
+          <p class="footer-status" data-i18n-html="footer.statusLines">Open source on GitHub<br>Install from source<br>A product by <a href="https://shenlan61.com">Shenlan AI</a><br><a href="https://shenlan61.com/#contact">Contact us</a></p>
         </div>
       </div>
       <div class="site-footer__bottom">
@@ -82,7 +90,7 @@
     </div>
   </footer>
 
-  <script defer src="js/i18n.js"></script>
-  <script defer src="js/main.js"></script>
+  <script defer src="js/i18n.js?v=20261222"></script>
+  <script defer src="js/main.js?v=20261216"></script>
 </body>
 </html>

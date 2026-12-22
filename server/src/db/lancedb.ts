@@ -1,6 +1,8 @@
 import * as lancedb from '@lancedb/lancedb';
+import { isDeepStrictEqual } from 'node:util';
 import { config } from '../config.js';
 import type { Connection, Table } from '@lancedb/lancedb';
+import { withEntryLock } from '../utils/entry-lock.js';
 
 let conn: Connection | null = null;
 let table: Table | null = null;
@@ -13,34 +15,48 @@ export const CHUNKS_TABLE_NAME = 'memory_chunks';
 export const LEGACY_TABLE_NAME = 'knowledge_entries';
 export const LEGACY_CHUNKS_TABLE_NAME = 'knowledge_chunks';
 
+function comparableRow(row: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
+    value && typeof value === 'object' && Symbol.iterator in value ? Array.from(value as Iterable<unknown>) : value,
+  ]));
+}
+
 async function migrateLegacyTable(db: Connection, legacyName: string, currentName: string): Promise<void> {
   const names = await db.tableNames();
   if (!names.includes(legacyName)) return;
 
   const legacy = await db.openTable(legacyName);
-  const legacyCount = await legacy.countRows();
-  if (!names.includes(currentName)) {
-    if (legacyCount === 0) {
-      const schema = await legacy.schema();
-      await db.createEmptyTable(currentName, schema);
-    } else {
-      await db.createTable(currentName, await legacy.query().toArrow());
+  try {
+    const legacyCount = await legacy.countRows();
+    const rows = legacyCount > 0 ? await legacy.query().limit(legacyCount).toArrow() : undefined;
+    if (rows && rows.numRows !== legacyCount) throw new Error('Legacy table changed during migration');
+
+    const existing = names.includes(currentName);
+    const current = existing ? await db.openTable(currentName)
+      : rows ? await db.createTable(currentName, rows) : await db.createEmptyTable(currentName, await legacy.schema());
+    try {
+      if (existing && rows) {
+        // Older builds could leave a truncated copy. Append only when every
+        // existing row matches the corresponding row in the source.
+        const copiedCount = await current.countRows();
+        if (copiedCount > 0) {
+          const copied = await current.query().limit(copiedCount).toArray();
+          const sourcePrefix = rows.slice(0, copiedCount).toArray();
+          if (!isDeepStrictEqual(copied.map(comparableRow), sourcePrefix.map(comparableRow))) {
+            throw new Error('Memory table migration verification failed: destination differs from the legacy copy');
+          }
+        }
+        if (copiedCount < legacyCount) await current.add(rows.slice(copiedCount));
+      }
+      const currentCount = await current.countRows();
+      if (rows && currentCount !== legacyCount) {
+        throw new Error(`Memory table migration verification failed: ${legacyCount} source rows, ${currentCount} destination rows`);
+      }
+    } finally {
+      current.close();
     }
-  }
-  legacy.close();
-
-  const current = await db.openTable(currentName);
-  const currentCount = await current.countRows();
-  current.close();
-
-  if (legacyCount === 0 && currentCount > 0) {
-    // Empty legacy table next to a populated current table: nothing to carry
-    // over, just drop the empty legacy name.
-    await db.dropTable(legacyName);
-    return;
-  }
-  if (currentCount !== legacyCount) {
-    throw new Error(`Memory table migration verification failed: ${legacyCount} source rows, ${currentCount} destination rows`);
+  } finally {
+    legacy.close();
   }
   await db.dropTable(legacyName);
 }
@@ -51,11 +67,19 @@ export async function migrateLegacyTables(db: Connection): Promise<void> {
 }
 
 export async function getConnection(): Promise<Connection> {
-  if (!conn) {
-    conn = await lancedb.connect(config.lancedb.path);
-    await migrateLegacyTables(conn);
-  }
-  return conn;
+  if (conn) return conn;
+  return withEntryLock('lancedb:connection', async () => {
+    if (conn) return conn;
+    const opened = await lancedb.connect(config.lancedb.path);
+    try {
+      await migrateLegacyTables(opened);
+    } catch (error) {
+      opened.close();
+      throw error;
+    }
+    conn = opened;
+    return opened;
+  });
 }
 
 /**
@@ -80,14 +104,21 @@ export async function ensureCurrentSchema(table: Table): Promise<void> {
 
 export async function getTable(): Promise<Table> {
   if (table) return table;
+  return withEntryLock('lancedb:entries', async () => {
+    table ??= await openEntries();
+    return table;
+  });
+}
 
+async function openEntries(): Promise<Table> {
   const db = await getConnection();
   const tableNames = await db.tableNames();
 
+  let opened: Table;
   if (tableNames.includes(TABLE_NAME)) {
-    table = await db.openTable(TABLE_NAME);
+    opened = await db.openTable(TABLE_NAME);
     indexed = true; // assume already indexed if table exists
-    await ensureCurrentSchema(table);
+    await ensureCurrentSchema(opened);
   } else {
     // Create the table with one empty seed row so LanceDB infers the schema
     const seed = {
@@ -107,12 +138,12 @@ export async function getTable(): Promise<Table> {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
-    table = await db.createTable(TABLE_NAME, [seed]);
+    opened = await db.createTable(TABLE_NAME, [seed]);
     // Delete the seed row
-    await table.delete("id = '__seed__'");
+    await opened.delete("id = '__seed__'");
   }
 
-  return table;
+  return opened;
 }
 
 /**
@@ -135,12 +166,19 @@ export async function ensureIndex(): Promise<void> {
 
 export async function getChunksTable(): Promise<Table> {
   if (chunksTable) return chunksTable;
+  return withEntryLock('lancedb:chunks', async () => {
+    chunksTable ??= await openChunks();
+    return chunksTable;
+  });
+}
 
+async function openChunks(): Promise<Table> {
   const db = await getConnection();
   const tableNames = await db.tableNames();
 
+  let opened: Table;
   if (tableNames.includes(CHUNKS_TABLE_NAME)) {
-    chunksTable = await db.openTable(CHUNKS_TABLE_NAME);
+    opened = await db.openTable(CHUNKS_TABLE_NAME);
   } else {
     const seed = {
       id: '__seed__',
@@ -151,11 +189,11 @@ export async function getChunksTable(): Promise<Table> {
       vector: new Array(Number(process.env.EMBEDDING_DIM || config.embedding.dim)).fill(0),
       created_at: new Date().toISOString(),
     };
-    chunksTable = await db.createTable(CHUNKS_TABLE_NAME, [seed]);
-    await chunksTable.delete("id = '__seed__'");
+    opened = await db.createTable(CHUNKS_TABLE_NAME, [seed]);
+    await opened.delete("id = '__seed__'");
   }
 
-  return chunksTable;
+  return opened;
 }
 
 export function resetConnection(): void {

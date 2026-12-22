@@ -4,6 +4,7 @@ dist/
 
 # Env & secrets
 .env
+.env.cloud
 
 # Data (LanceDB files, backups)
 data/

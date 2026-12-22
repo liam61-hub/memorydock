@@ -21,9 +21,12 @@ const DEFAULT_LIMITS: Record<string, RateLimitConfig> = {
   'GET:/api/search': { maxPerMinute: 60 },
   'POST:/api/search': { maxPerMinute: 60 },
   'POST:/api/memories': { maxPerMinute: 20 },
-  'PUT:/api/memories': { maxPerMinute: 20 },
-  'DELETE:/api/memories': { maxPerMinute: 20 },
+  'PUT:/api/memories/:id': { maxPerMinute: 20 },
+  'DELETE:/api/memories/:id': { maxPerMinute: 20 },
   'POST:/api/ingest': { maxPerMinute: 20 },
+  'POST:/api/auth/login': { maxPerMinute: 5 },
+  'POST:/api/memories/import': { maxPerMinute: 12 },
+  'GET:/api/memories/export': { maxPerMinute: 60 },
   'GET:/api/projects': { maxPerMinute: 30 },
   'GET:/api/personal-info': { maxPerMinute: 30 },
 };
@@ -37,128 +40,47 @@ const WINDOW_MS = 60_000;
 /** In-memory key cap (prevents leaks) */
 const MAX_KEYS = 10_000;
 
-/** IP+endpoint -> array of request timestamps */
-const store = new Map<string, number[]>();
-
-/** Last cleanup timestamp */
-let lastCleanup = Date.now();
-
-/**
- * Lazy cleanup: delete keys not accessed for over 2 minutes to bound memory.
- */
-function lazyCleanup() {
-  const now = Date.now();
-  // Run at most every 60 seconds
-  if (now - lastCleanup < 60_000) return;
-  lastCleanup = now;
-
-  const stale = now - 120_000; // not accessed within the last 2 minutes
-  for (const [key, timestamps] of store) {
-    // Timestamp of the most recent request
-    const lastReq = timestamps.length > 0 ? timestamps[timestamps.length - 1] : 0;
-    if (lastReq < stale) {
-      store.delete(key);
-    }
-  }
+function retryAfter(timestamps: number[], now: number): number {
+  return Math.max(1, Math.ceil((timestamps[0] + WINDOW_MS - now) / 1000));
 }
 
-/**
- * Get the client IP.
- */
-function getClientIP(request: FastifyRequest): string {
-  const xff = request.headers['x-forwarded-for'] as string | undefined;
-  if (xff) {
-    return xff.split(',')[0].trim();
-  }
-  return request.ip || '127.0.0.1';
-}
-
-/**
- * Rate limit check.
- * @returns true = allowed, false = limit exceeded
- */
-function checkRateLimit(key: string, maxPerMinute: number): boolean {
-  const now = Date.now();
-  const windowStart = now - WINDOW_MS;
-
-  let timestamps = store.get(key);
-  if (!timestamps) {
-    timestamps = [];
-    store.set(key, timestamps);
-  }
-
-  // Drop records that fell outside the window
-  const valid = timestamps.filter(t => t > windowStart);
-  store.set(key, valid);
-
-  if (valid.length >= maxPerMinute) {
-    return false;
-  }
-
-  valid.push(now);
-  return true;
-}
-
-/**
- * Get the Retry-After value in seconds.
- */
-function getRetryAfter(key: string): number {
-  const timestamps = store.get(key);
-  if (!timestamps || timestamps.length === 0) return 60;
-  const oldest = timestamps[0];
-  return Math.ceil((oldest + WINDOW_MS - Date.now()) / 1000);
-}
-
-/**
- * Register the rate limit middleware.
- */
+/** Register a limiter per server, using Fastify's trusted request IP. */
 export async function registerRateLimit(app: FastifyInstance) {
+  const store = new Map<string, number[]>();
+  let lastCleanup = Date.now();
+
+  function allow(key: string, limit: number, now: number): number {
+    const recent = store.get(key)?.filter(time => time > now - WINDOW_MS) ?? [];
+    if (recent.length >= limit) return retryAfter(recent, now);
+    if (!store.has(key) && store.size >= MAX_KEYS) return 60;
+    recent.push(now);
+    store.set(key, recent);
+    return 0;
+  }
+
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    // Whitelisted paths are not rate limited
-    const url = request.url.split('?')[0]; // strip the query string
-    if (url === '/health' || url.startsWith('/health/')) {
-      return;
-    }
+    const route = request.routeOptions.url;
+    if (!route?.startsWith('/api/') || route.startsWith('/api/admin/')) return;
 
-    // Admin endpoints are localhost-only and not rate limited
-    if (url.startsWith('/api/admin/')) {
-      return;
-    }
-
-    const method = request.method;
-    const routeKey = `${method}:${url}`;
-
-    // Match against the rate limit rules
-    const config = DEFAULT_LIMITS[routeKey] || DEFAULT_CONFIG;
-
-    const ip = getClientIP(request);
-    const limitKey = `${ip}:${routeKey}`;
-
-    // Lazy cleanup + store size protection
-    lazyCleanup();
-    if (store.size > MAX_KEYS) {
-      // Over the cap: bulk-purge stale entries
-      const entries = [...store.entries()];
-      const now = Date.now();
-      const cutoff = now - 30_000; // not accessed within the last 30 seconds
-      for (const [k, timestamps] of entries) {
-        const lastReq = timestamps.length > 0 ? timestamps[timestamps.length - 1] : 0;
-        if (lastReq < cutoff) {
-          store.delete(k);
-        }
+    const routeKey = request.method + ':' + route;
+    const { maxPerMinute } = DEFAULT_LIMITS[routeKey] ?? DEFAULT_CONFIG;
+    const identity = request.cloudIdentity;
+    const identityKey = identity ? identity.tenantId + ':' + (identity.kind === 'pat' ? identity.credentialId : identity.userId) : '';
+    const now = Date.now();
+    if (now - lastCleanup >= WINDOW_MS) {
+      for (const [key, timestamps] of store) {
+        if (timestamps[timestamps.length - 1] <= now - WINDOW_MS) store.delete(key);
       }
+      lastCleanup = now;
     }
 
-    if (!checkRateLimit(limitKey, config.maxPerMinute)) {
-      const retryAfter = getRetryAfter(limitKey);
-      request.log?.warn({ ip, route: routeKey, retryAfter }, 'Rate limit exceeded');
-      return reply
-        .status(429)
-        .header('Retry-After', String(retryAfter))
-        .send({
-          status: false,
-          message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
-        });
-    }
+    let retry = allow(request.ip + ':' + identityKey + ':' + routeKey, maxPerMinute, now);
+    if (!retry && routeKey === 'POST:/api/auth/login') retry = allow(routeKey, 30, now);
+    if (!retry) return;
+
+    request.log.warn({ route, retryAfter: retry, tenantId: identity?.tenantId, traceId: request.id }, 'Rate limit exceeded');
+    return reply.code(429).header('Retry-After', String(retry)).send({
+      status: false, code: 'request.rate_limit', message: 'Rate limit exceeded. Try again in ' + retry + ' seconds.',
+    });
   });
 }

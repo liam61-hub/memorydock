@@ -1,9 +1,9 @@
-# MemoryDock Local
+# MemoryDock
 
-`memorydock` is the single-machine MemoryDock package. It runs a local
-management console and a stdio MCP adapter for Codex, Claude Code, Cursor, and
-other MCP clients. It has no MemoryDock account or token: the service listens
-only on loopback and your notes remain on your computer.
+`memorydock` provides a management console and a stdio MCP adapter for Codex,
+Claude Code, Cursor, and other MCP clients. Local Mode listens on loopback
+without an account. Cloud Personal Mode lets your devices connect to your
+self-hosted HTTPS server using personal access tokens.
 
 ## Install and configure from GitHub
 
@@ -12,7 +12,7 @@ git clone https://github.com/liam61-hub/memorydock.git
 cd memorydock/server
 npm ci
 npm pack
-npm install -g ./memorydock-2.1.4.tgz
+npm install -g ./memorydock-2.2.0.tgz
 memorydock init
 memorydock service install  # Windows, run once in a normal user PowerShell
 ```
@@ -29,6 +29,23 @@ For a fully local setup, select Ollama; no API key is needed.
 Open the console at `http://127.0.0.1:40889/`. It lets you review agent
 proposals before they become searchable, edit approved notes, organize their
 hierarchy, and export the Markdown source of truth.
+
+## Cloud Personal Mode
+
+See the [self-hosting guide](../docs/cloud-self-hosting.md) and its
+[Chinese translation](../docs/cloud-self-hosting.zh-CN.md) for Compose, HTTPS,
+owner setup, and backups. Cloud Personal Mode requires Node.js 22.13.0 or later.
+Create a device token in the cloud console, then bind and use a profile.
+
+```bash
+memorydock profile add cloud --url https://memory.example.com
+memorydock doctor --profile cloud
+memorydock mcp --profile cloud
+```
+
+`memorydock cloud import --profile cloud --dry-run` previews migration from
+local Markdown. `memorydock export --profile cloud <directory>` retrieves
+the canonical files from the server.
 
 ## MCP client configuration
 

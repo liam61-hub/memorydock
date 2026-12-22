@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+test
+docs
+.git
+*.log
+.env*
+*.sqlite*
+*.tgz

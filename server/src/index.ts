@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
+import { cloudOptions } from './cloud/options.js';
+import { isLoopback, runtimeMode } from './core/runtime.js';
 import { registerMemoryRoutes } from './modules/memory/index.js';
 import { registerSearchRoutes } from './modules/search/index.js';
 import { registerIngestRoutes } from './modules/ingest/index.js';
@@ -24,14 +26,21 @@ function isMainModule(): boolean {
   }
 }
 
-/**
- * Build the Fastify app, run startup checks and begin listening.
- * Called by the CLI (`memorydock serve`) or directly when this file is the
- * process entry point.
- */
-export async function startServer(): Promise<FastifyInstance> {
+function packageVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return pkg.version || 'unknown';
+  } catch { return 'unknown'; }
+}
+
+export async function buildServer(): Promise<FastifyInstance> {
+  const cloud = runtimeMode() === 'cloud' ? cloudOptions() : undefined;
+  if (!cloud && !isLoopback(config.host)) throw new Error('Local Mode requires a loopback HOST');
+  const version = packageVersion();
   // ---- Structured logging ----
   const app = Fastify({
+    trustProxy: cloud?.trustProxy ?? false,
+    logController: cloud ? new Fastify.LogController({ disableRequestLogging: true }) : undefined,
     logger: {
       level: process.env.LOG_LEVEL || 'info',
       formatters: {
@@ -53,13 +62,48 @@ export async function startServer(): Promise<FastifyInstance> {
       });
     }
 
-    // Any other unexpected exception: respond in the project's standard format
+    if (cloud) {
+      const status = error.statusCode ?? 500;
+      if (status >= 500) {
+        request.log.error({ type: error.name, stack: error.stack?.split('\n').slice(1).filter(line => /^\s+at\s/.test(line)), traceId: request.id }, 'Cloud request failed');
+      }
+      return reply.status(status).send({
+        status: false, code: status >= 500 ? 'server.error' : 'request.invalid',
+        message: status >= 500 ? 'Internal server error' : 'Invalid request',
+      });
+    }
     request.log.error(error);
     return reply.status(error.statusCode || 500).send({
       status: false,
       message: error.message || 'Internal server error',
     });
   });
+
+  if (cloud) {
+    const { SqliteAuthRepository } = await import('./cloud/sqlite-auth-repository.js');
+    const { registerCloudAuth } = await import('./cloud/auth-routes.js');
+    const auth = new SqliteAuthRepository(cloud.dbPath, cloud.sessionSecret);
+    try {
+      if (!auth.owner()) {
+        if (!cloud.initEmail || !cloud.initPassword) {
+          throw new Error('Initialize the cloud workspace with memorydock cloud init or CLOUD_INIT_EMAIL and CLOUD_INIT_PASSWORD');
+        }
+        await auth.bootstrap(cloud.initEmail, cloud.initPassword);
+      }
+    } catch (error) {
+      auth.close();
+      throw error;
+    }
+    registerCloudAuth(app, auth, cloud, version);
+    app.setNotFoundHandler((request, reply) => reply.code(404).send({ status: false, code: 'request.not_found', message: 'Route not found', path: request.routeOptions.url }));
+    app.addHook('preSerialization', async (_request, reply, payload: unknown) => {
+      if (reply.statusCode >= 400 && payload && typeof payload === 'object' && 'status' in payload && payload.status === false && !('code' in payload)) {
+        return { ...payload, code: reply.statusCode === 404 ? 'request.not_found' : `request.${reply.statusCode}` };
+      }
+    });
+  } else {
+    app.get('/api/runtime', async () => ({ mode: 'local', auth_required: false, version }));
+  }
 
   // The React console is built into dist/admin. Keep it same-origin with the
   // loopback API so no browser token or CORS configuration is required.
@@ -84,6 +128,7 @@ export async function startServer(): Promise<FastifyInstance> {
   // ---- Health checks ----
   // Full health check
   app.get('/health', async () => {
+    if (cloud) return { status: 'ok', version };
     const embeddingStarted = Date.now();
     const embeddingOk = await checkEmbeddingHealth();
     const embeddingLatency = Date.now() - embeddingStarted;
@@ -105,16 +150,9 @@ export async function startServer(): Promise<FastifyInstance> {
     }
 
     const mem = process.memoryUsage();
-    const ver = (() => {
-      try {
-        const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
-        return pkg.version || 'unknown';
-      } catch { return 'unknown'; }
-    })();
-
     return {
       status: dbConnected ? 'ok' : 'degraded',
-      version: ver,
+      version,
       uptime: Math.round(process.uptime()),
       db: dbConnected ? 'connected' : 'disconnected',
       db_entry_count: dbEntryCount,
@@ -128,7 +166,15 @@ export async function startServer(): Promise<FastifyInstance> {
   });
 
   // Readiness check (all dependencies ready)
-  app.get('/health/readiness', async () => {
+  app.get('/health/readiness', async (_request, reply) => {
+    if (cloud) {
+      try {
+        await getTable();
+      } catch {
+        return reply.code(503).send({ status: 'not ready', db: false });
+      }
+      return { status: 'ready', db: true };
+    }
     const embeddingOk = await checkEmbeddingHealth();
     try {
       await getTable();
@@ -144,18 +190,25 @@ export async function startServer(): Promise<FastifyInstance> {
   });
 
   // Register modules
-  await registerRateLimit(app);        // rate limit registers first (onRequest hooks run in registration order)
+  await registerRateLimit(app);
   await registerMemoryRoutes(app);
   await registerSearchRoutes(app);
   await registerIngestRoutes(app);
   await registerPersonalRoutes(app);
   await registerProjectRoutes(app);
-  await registerBackupRoutes(app);
+  if (cloud) {
+    const { registerMemoryTransfer } = await import('./cloud/memory-transfer.js');
+    registerMemoryTransfer(app);
+  } else {
+    await registerBackupRoutes(app);
+  }
+  return app;
+}
 
-  // ---- Scheduled backup ----
-  startScheduledBackup(app);
-
-  // ---- Graceful shutdown ----
+/** Run startup checks and begin listening. Called by the CLI and direct entry point. */
+export async function startServer(): Promise<FastifyInstance> {
+  const app = await buildServer();
+  if (runtimeMode() === 'local') startScheduledBackup(app);
   async function shutdown(signal: string) {
     app.log.info(`Received ${signal}, shutting down gracefully...`);
     try {
@@ -168,8 +221,14 @@ export async function startServer(): Promise<FastifyInstance> {
     }
   }
 
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  const sigterm = () => void shutdown('SIGTERM');
+  const sigint = () => void shutdown('SIGINT');
+  process.on('SIGTERM', sigterm);
+  process.on('SIGINT', sigint);
+  app.addHook('onClose', async () => {
+    process.off('SIGTERM', sigterm);
+    process.off('SIGINT', sigint);
+  });
 
   // ---- Startup checks ----
   const skipChecks = process.env.SKIP_STARTUP_CHECKS === 'true';

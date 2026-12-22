@@ -12,7 +12,7 @@ export const config = {
   embedding: {
     apiKey: embedding?.apiKey || '',
     model: embedding?.model || 'text-embedding-3-small',
-    dim: embedding?.dim || 1536,
+    dim: embedding?.dim || Number(process.env.EMBEDDING_DIM || 1536),
     maxRetries: parseInt(process.env.EMBEDDING_MAX_RETRIES || '3', 10),
     baseUrl: embedding?.baseUrl || '',
   },

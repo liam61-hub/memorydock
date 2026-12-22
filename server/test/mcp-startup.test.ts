@@ -31,4 +31,12 @@ describe('MCP startup', () => {
     expect(ensureServerRunning).toHaveBeenCalledOnce();
     expect(connect.mock.invocationCallOrder[0]).toBeLessThan(ensureServerRunning.mock.invocationCallOrder[0]);
   });
+
+  it('connects a cloud profile without launching a local service', async () => {
+    const { runMcp } = await import('../src/mcp.js');
+    await runMcp({ mode: 'cloud', name: 'cloud', url: 'https://memory.example.test', token: 'test' });
+    expect(connect).toHaveBeenCalledOnce();
+    expect(tools.size).toBe(5);
+    expect(ensureServerRunning).not.toHaveBeenCalled();
+  });
 });

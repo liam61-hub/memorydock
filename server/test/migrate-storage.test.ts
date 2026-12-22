@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as lancedb from '@lancedb/lancedb';
+import { CHUNKS_TABLE_NAME, LEGACY_CHUNKS_TABLE_NAME, LEGACY_TABLE_NAME, migrateLegacyTables, TABLE_NAME } from '../src/db/lancedb.js';
 
 let migrateStorage: typeof import('../src/storage/migrate-storage.js')['migrateStorage'];
 let assertMigratableTableSet: typeof import('../src/storage/migrate-storage.js')['assertMigratableTableSet'];
@@ -65,9 +66,11 @@ const LEGACY_ROW = {
   updated_at: '2026-01-01T00:00:00.000Z',
 };
 
-async function buildLegacyIndex(dir: string, tableName = 'knowledge_entries', chunks = true): Promise<void> {
+async function buildLegacyIndex(dir: string, tableName = LEGACY_TABLE_NAME, chunks = true, entries = 1): Promise<void> {
   const db = await lancedb.connect(dir);
-  await db.createTable(tableName, [LEGACY_ROW]);
+  await db.createTable(tableName, Array.from({ length: entries }, (_, index) => ({
+    ...LEGACY_ROW, id: `legacy-${index + 1}`,
+  })));
   if (chunks) {
     await db.createTable('knowledge_chunks', [{
       id: 'c1',
@@ -99,10 +102,10 @@ async function buildMixedIndex(dir: string): Promise<void> {
 describe('migrateStorage', () => {
   it('migrates a legacy index: rename, schema upgrade, notes, record, pre-v2 backup', async () => {
     const source = path.join(scratchDir(), 'legacy-index');
-    await buildLegacyIndex(source);
+    await buildLegacyIndex(source, LEGACY_TABLE_NAME, true, 15);
 
     const result = await migrateStorage(source, { migrateConfig: false });
-    expect(result.entries).toBe(1);
+    expect(result.entries).toBe(15);
     expect(result.target).toBe(targetIndex);
     expect(existsSync(targetIndex)).toBe(true);
 
@@ -112,13 +115,14 @@ describe('migrateStorage', () => {
 
     // Markdown notes regenerated from the migrated rows.
     expect(existsSync(path.join(home, 'notes', 'legacy-1.md'))).toBe(true);
+    expect(existsSync(path.join(home, 'notes', 'legacy-15.md'))).toBe(true);
 
     // Migration record written last, version 2.
     expect(path.dirname(result.record)).toBe(path.join(home, 'migrations'));
     const record = JSON.parse(readFileSync(result.record, 'utf-8'));
     expect(record.version).toBe(2);
     expect(record.schema_version).toBe(2);
-    expect(record.entries).toBe(1);
+    expect(record.entries).toBe(15);
 
     // Destination index: current names only, schema upgraded to 2.0 columns.
     const db = await lancedb.connect(targetIndex);
@@ -133,8 +137,8 @@ describe('migrateStorage', () => {
     expect(fields).toContain('version');
     expect(fields).toContain('review_status');
     expect(fields).toContain('parent_id');
-    const rows = await table.query().toArray();
-    expect(rows.length).toBe(1);
+    const rows = await table.query().limit(20).toArray();
+    expect(rows).toHaveLength(15);
     const row = rows[0] as Record<string, unknown>;
     expect(Number(row.version)).toBe(1); // LanceDB returns integers as BigInt
     expect(row.review_status).toBe('approved');
@@ -143,6 +147,52 @@ describe('migrateStorage', () => {
     db.close();
 
     expect(tempLeftovers()).toEqual([]);
+  });
+
+  it('resumes verified partial copies of the legacy entry and chunk tables', async () => {
+    const db = await lancedb.connect(scratchDir());
+    try {
+      const legacy = await db.createTable(LEGACY_TABLE_NAME, Array.from({ length: 15 }, (_, index) => ({
+        ...LEGACY_ROW, id: `legacy-${index + 1}`,
+      })));
+      const chunks = await db.createTable(LEGACY_CHUNKS_TABLE_NAME, Array.from({ length: 16 }, (_, index) => ({
+        id: `chunk-${index}`, tenant_id: 'default', parent_id: 'legacy-1', chunk_index: index,
+        content: `Chunk ${index}`, vector: LEGACY_ROW.vector, created_at: LEGACY_ROW.created_at,
+      })));
+      (await db.createTable(TABLE_NAME, await legacy.query().limit(10).toArrow())).close();
+      (await db.createTable(CHUNKS_TABLE_NAME, await chunks.query().limit(10).toArrow())).close();
+      legacy.close();
+      chunks.close();
+
+      await migrateLegacyTables(db);
+      await migrateLegacyTables(db);
+      expect((await db.tableNames()).sort()).toEqual([CHUNKS_TABLE_NAME, TABLE_NAME].sort());
+      const recovered = await db.openTable(TABLE_NAME);
+      const recoveredChunks = await db.openTable(CHUNKS_TABLE_NAME);
+      try {
+        expect(await recovered.countRows()).toBe(15);
+        expect(await recovered.countRows("id = 'legacy-15'")).toBe(1);
+        expect(await recoveredChunks.countRows()).toBe(16);
+        expect(await recoveredChunks.countRows("id = 'chunk-15'")).toBe(1);
+      } finally {
+        recovered.close();
+        recoveredChunks.close();
+      }
+    } finally { db.close(); }
+  });
+
+  it('preserves both tables when the destination contains a different version of a row', async () => {
+    const db = await lancedb.connect(scratchDir());
+    try {
+      (await db.createTable(LEGACY_TABLE_NAME, [LEGACY_ROW, { ...LEGACY_ROW, id: 'legacy-2' }])).close();
+      const current = await db.createTable(TABLE_NAME, [{ ...LEGACY_ROW, content: 'Independent change' }]);
+      try {
+        await expect(migrateLegacyTables(db)).rejects.toThrow('destination differs from the legacy copy');
+        expect(await db.tableNames()).toContain(LEGACY_TABLE_NAME);
+        expect(await current.countRows()).toBe(1);
+        expect(await current.countRows("content = 'Independent change'")).toBe(1);
+      } finally { current.close(); }
+    } finally { db.close(); }
   });
 
   it('refuses a source without a supported memory table', async () => {

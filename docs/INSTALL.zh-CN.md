@@ -1,11 +1,11 @@
 # 从 GitHub 安装 MemoryDock
 
-[English](INSTALL.md) · [项目介绍](../README.zh-CN.md)
+[English](INSTALL.md) · [项目介绍](../README.zh-CN.md) · [云端自托管](cloud-self-hosting.zh-CN.md)
 
 ## 安装条件
 
 - Windows、macOS 或 Linux；安装 Git、npm 和 Node.js 22 或 24 LTS。
-- 准备向量模型服务：本地 [Ollama](https://ollama.com/) 或 OpenAI 兼容 API。MemoryDock 不需要账号或令牌。
+- 准备本地 [Ollama](https://ollama.com/) 或 OpenAI 兼容 API。本地模式无需 MemoryDock 账号或令牌。
 
 使用 Ollama 时，先拉取向量模型：
 
